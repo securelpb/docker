@@ -3,7 +3,7 @@
 import requests
 import urllib.request
 import inspect
-from datetime import datetime, timedelta
+from datetime import datetime
 from paho.mqtt import publish as publish
 import json
 import syslog
@@ -11,9 +11,12 @@ import os
 import schedule
 import time
 
-water_depth_column = '177214_00062'
-water_temp_top_column = '177216_00010'
-water_temp_bottom_column = '177218_00010'
+USGS_IV_URL = 'https://waterservices.usgs.gov/nwis/iv/'
+USGS_SITE = '02168500'
+# USGS method IDs distinguishing the time series at the site
+water_depth_method = 177214         # 00062 reservoir elevation, ft
+water_temp_top_method = 177216      # 00010 water temp TOP, deg C
+water_temp_bottom_method = 177218   # 00010 water temp BOTTOM, deg C
 CFG_PATH = '/etc/default/weatherwatcher/config.json'
 host = ''
 token = ''
@@ -38,40 +41,39 @@ def ctof(temp: float) -> float:
         return 0.0
 
 def fetch_lake_data() -> dict | None:
-    """Fetches lake data from USGS and parses it to JSON."""
-    water_depth_position = -1
-    water_temp_top_position = -1
-    water_temp_bottom_position = -1
-    today = datetime.strftime(datetime.now(), '%Y-%m-%d')
-    yesterday = datetime.strftime(datetime.now() - timedelta(1), '%Y-%m-%d')
-    url = f'https://waterdata.usgs.gov/sc/nwis/uv?cb_00010=on&cb_00010=on&cb_00035=on&cb_00036=on&cb_00062=on&cb_00300=on&cb_00300=on&format=rdb&site_no=02168500&period=&begin_date={yesterday}&end_date={today}'
-    response = requests.get(url)
+    """Fetches the latest instantaneous values from the USGS Water Services IV API.
+
+    Series with no recent reading are reported as 0.0 to mark them invalid.
+    """
+    params = {'format': 'json', 'sites': USGS_SITE, 'parameterCd': '00010,00062',
+              'period': 'P1D', 'siteStatus': 'all'}
+    try:
+        response = requests.get(USGS_IV_URL, params=params, timeout=30)
+    except requests.RequestException as e:
+        syslog.syslog(syslog.LOG_ERR, f"{inspect.currentframe().f_code.co_name} request failed: {type(e).__name__}")
+        return None
     print(response.status_code)
     if response.status_code != 200:
         syslog.syslog(syslog.LOG_ERR, f"{inspect.currentframe().f_code.co_name} received {response.status_code}:{response.reason}")
         return None
-    else:
-        water_depth_position = water_temp_top_position = water_temp_bottom_position = 0
-        for line in response.text.split('\n'):
-            if line[0:len('agency_cd')] == 'agency_cd':
-                columns = line.split('\t')
-                column_cnt = 0
-                for column in columns:
-                    if column == water_depth_column:
-                        water_depth_position = column_cnt
-                    elif column == water_temp_top_column:
-                        water_temp_top_position = column_cnt
-                    elif column == water_temp_bottom_column:
-                        water_temp_bottom_position = column_cnt
-                    column_cnt += 1
-                break
-        lastline = response.text.split('\n')[-2:-1]
-        fields = lastline[0].split('\t')
-        water_depth = float(fields[water_depth_position]) if water_depth_position > 0 else 0.0
-        water_temp_top = ctof(fields[water_temp_top_position]) if water_temp_top_position > 0 else 0.0
-        water_temp_bottom = ctof(fields[water_temp_bottom_position]) if water_temp_bottom_position > 0 else 0.0
-        lake_data_json = {'temp_top': water_temp_top, 'temp_bottom': water_temp_bottom, 'water_level': water_depth}
-        return lake_data_json
+
+    # Latest value per method ID, skipping the series' no-data sentinel
+    latest = {}
+    for series in response.json()['value']['timeSeries']:
+        no_data = series['variable']['noDataValue']
+        for block in series['values']:
+            readings = [v for v in block['value'] if float(v['value']) != no_data]
+            if block['method'] and readings:
+                latest[block['method'][0]['methodID']] = float(readings[-1]['value'])
+
+    if not latest:
+        syslog.syslog(syslog.LOG_ERR, f"{inspect.currentframe().f_code.co_name} found no recent values")
+        return None
+    water_depth = latest.get(water_depth_method, 0.0)
+    water_temp_top = ctof(latest[water_temp_top_method]) if water_temp_top_method in latest else 0.0
+    water_temp_bottom = ctof(latest[water_temp_bottom_method]) if water_temp_bottom_method in latest else 0.0
+    lake_data_json = {'temp_top': water_temp_top, 'temp_bottom': water_temp_bottom, 'water_level': water_depth}
+    return lake_data_json
 
 
 def fetch_weather(lat: str, long: str, key: str) -> dict | None:
