@@ -1,3 +1,4 @@
 .env
 .idea
-/JupyterLab/ssh_keys/
+ssh_keys/
+
