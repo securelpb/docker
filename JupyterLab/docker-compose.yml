@@ -7,8 +7,10 @@ x-jupyter-base: &jupyter-base
     - src:/home/jovyan/work
     - gdrive:/home/jovyan/gdrive
     - jupyter_config:/home/jovyan/.jupyter
+    - jupyter_data:/data
     - huggingface_cache:/home/jovyan/.cache/huggingface
     - jetbrains-backend-cache:/home/jovyan/.cache/JetBrains
+    - claude_config:/home/jovyan/.claude
   environment: &common-env
     JUPYTER_TOKEN: ${JUPYTER_TOKEN:?JUPYTER_TOKEN is not set. Please define it in a .env file.}
     HF_TOKEN: ${HF_TOKEN:?HF_TOKEN is not set. Please define it in a .env file.}
@@ -88,6 +90,12 @@ volumes:
       type: none
       device: /home/alex/docker_server_data/jupyter_config
       o: bind
+  jupyter_data:
+    driver: local
+    driver_opts:
+      type: none
+      device: /home/alex/docker_server_data/jupyter_data
+      o: bind
   huggingface_cache:
     driver: local
     driver_opts:
@@ -99,4 +107,10 @@ volumes:
     driver_opts:
       type: none
       device: /home/alex/docker_server_data/jetbrains-backend-cache
+      o: bind
+  claude_config:
+    driver: local
+    driver_opts:
+      type: none
+      device: /home/alex/docker_server_data/claude_config
       o: bind

@@ -4,6 +4,10 @@
 
 set -e
 
+# Copy environment variables to /etc/environment for visibility in ssh shells
+# Overwrite cleanly as root (idempotent across container restarts)
+env | grep -E '^(PIP_|PATH=|PYTHONPATH=|HF_|CUDA_|NVIDIA_|EDGAR_|.*_API_KEY|CLAUDE_=)' | sudo tee /etc/environment > /dev/null
+
 echo "--- Starting SSHD as root ---"
 # The sshd daemon MUST be started as root to read the host keys.
 sudo /usr/sbin/sshd

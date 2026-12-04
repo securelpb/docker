@@ -23,7 +23,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
     cmake \
     build-essential \
+    curl \
+    vim \
     && rm -rf /var/lib/apt/lists/*
+
+# 1.1 Install uv from astral to support speckit
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /uvx /bin/
 
 # 2. SSH Configuration
 RUN mkdir -p /var/run/sshd
@@ -34,7 +39,8 @@ RUN chmod 600 /etc/ssh/ssh_host_*_key && \
     echo "PermitRootLogin no" >> /etc/ssh/sshd_config && \
     echo "PasswordAuthentication no" >> /etc/ssh/sshd_config && \
     echo "PubkeyAuthentication yes" >> /etc/ssh/sshd_config && \
-    echo "AuthorizedKeysFile .ssh/authorized_keys" >> /etc/ssh/sshd_config
+    echo "AuthorizedKeysFile .ssh/authorized_keys" >> /etc/ssh/sshd_config && \
+    echo "UsePAM yes" >> /etc/ssh/sshd_config
 COPY jupyterlab/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
@@ -54,7 +60,6 @@ RUN mkdir -p /home/$NB_USER/.cache && \
 # 4. Switch to User and set up environment
 USER $NB_USER
 ENV PATH="/home/$NB_USER/.local/bin:${PATH}"
-ENV PYTHONPATH="/home/$NB_USER/work/jupyterlab/securesmith:${PYTHONPATH}"
 ENV PIP_BREAK_SYSTEM_PACKAGES=1
 
 # Needed for GTX 1080
@@ -64,7 +69,12 @@ ENV PIP_EXTRA_INDEX_URL="https://download.pytorch.org/whl/cu121"
 ENV PIP_CONSTRAINT="/home/$NB_USER/.pip_constraints.txt"
 RUN echo "torch<2.6" > /home/$NB_USER/.pip_constraints.txt && \
     echo "torchvision<0.22" >> /home/$NB_USER/.pip_constraints.txt && \
-    echo "torchaudio<2.6" >> /home/$NB_USER/.pip_constraints.txt
+    echo "torchaudio<2.6" >> /home/$NB_USER/.pip_constraints.txt && \
+    echo "transformers>=4.40.0,<4.50" >> /home/$NB_USER/.pip_constraints.txt && \
+    echo "nautilus_trader==2.0.0rc6" >> /home/$NB_USER/.pip_constraints.txt && \
+    echo "six>=1.16.0" >> /home/$NB_USER/.pip_constraints.txt && \
+    echo "holidays<0.60" >> /home/$NB_USER/.pip_constraints.txt && \
+    echo "spacy>=3.8,<3.9" >> /home/$NB_USER/.pip_constraints.txt
 
 # 5. User SSH Setupß
 RUN mkdir -p /home/$NB_USER/.ssh && \
@@ -72,10 +82,6 @@ RUN mkdir -p /home/$NB_USER/.ssh && \
 
 COPY --chown=$NB_USER:$NB_GID ssh_keys/authorized_keys /home/$NB_USER/.ssh/authorized_keys
 RUN chmod 600 /home/$NB_USER/.ssh/authorized_keys
-
-# ==========================================
-# PACKAGE INSTALLATION
-# ==========================================
 
 # ==========================================
 # UPGRADE PIP
@@ -165,19 +171,43 @@ RUN python3 -m pip install --no-cache-dir \
     black \
     pytest \
     ydata-profiling \
-    git+https://github.com/AbdullahO/mSSA.git@a7b25f5
+    git+https://github.com/AbdullahO/mSSA.git@a7b25f5 \
+    # --- Core Quant Engines ---
+    nautilus_trader \
+    pyqlib \
+    # --- Point-in-Time Parquet & Data Ingestion ---
+    polars \
+    pyarrow \
+    duckdb \
+    nasdaq-data-link \
+    edgartools \
+    exchange_calendars \
+    fredapi \
+    python-dotenv \
+    pydantic \
+    jsonschema \
+    mlflow \
+    pyyaml \
+    # --- Interactive Brokers & NLP Masking ---
+    ib_async \
+    spacy
+
+# LAYER 3: spaCy transformer model for anonymization (must match spacy 3.8.x)
+RUN python3 -m pip install --no-cache-dir \
+    https://github.com/explosion/spacy-models/releases/download/en_core_web_trf-3.8.0/en_core_web_trf-3.8.0-py3-none-any.whl
+
+# Install Claude Code CLI for user-level execution & self-updates
+ENV CLAUDE_CONFIG_DIR=/home/$NB_USER/.claude
+RUN curl -fsSL https://claude.ai/install.sh | bash
 
 # ==========================================
 # JUPYTER CONFIGURATION
 # ==========================================
 RUN jupyter labextension enable jupyterlab-execute_time
 RUN python3 -m ipykernel install --user --name=pytorch_modern --display-name="Python (Modern PyTorch)"
-RUN mkdir -p /home/$NB_USER/.jupyter/lab/settings && \
-    echo '{\n\
-  "@jupyterlab/notebook-extension:tracker": {\n\
-    "recordTiming": true\n\
-  }\n\
-}' > /home/$NB_USER/.jupyter/lab/settings/overrides.json
+RUN mkdir -p /home/$NB_USER/.local/share/jupyter/lab/settings && \
+    printf '{\n  "@jupyterlab/notebook-extension:tracker": {\n    "recordTiming": true\n  }\n}\n' \
+    > /home/$NB_USER/.local/share/jupyter/lab/settings/overrides.json
 
 WORKDIR /home/jovyan
 EXPOSE 8888 22
